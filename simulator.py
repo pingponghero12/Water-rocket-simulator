@@ -1,10 +1,13 @@
 import math
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 import tkinter as tk
 from tkinter import ttk
 from tkinter import filedialog
 from tkinter import messagebox
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 
 # Constants declaration
 delta_t = 0.0001
@@ -12,7 +15,6 @@ P_atm = float(1*101325)
 
 # Simulation output data
 array_time = []
-array_h = []
 array_Ft = []
 array_mass = []
 array_temperature = []
@@ -46,482 +48,236 @@ efficiency_opt_water = 1
 efficiency_opt_gas = 1
 
 
+def Liquid_CalculateStep(flow, water_volume, gas_volume, equilibrium_volume):
+    # Keep the last step within both available inventories.
+    volume_to_balance = max(0.0, equilibrium_volume - gas_volume)
+    expelled = min(flow * delta_t, water_volume, volume_to_balance)
+    if expelled > 0 and gas_volume + expelled == gas_volume and water_volume - expelled == water_volume:
+        raise ValueError("Time step is too small to advance the liquid state.")
+    return expelled, expelled / flow, expelled == volume_to_balance
+
+
 # SIMULATION FOR OPTIMALIZATION FUNCTION
 def opt_sim(k_const, Rs, water_density, P_ins, At, V_air, V_water, Roc_mass, T, rod_lenght, rod_inside_diameter):
-    try:
-        #print(str(k_const) + " " + str(Rs) + " " + str(water_density) + " "+ str(P_ins) + " " + str(At) + " " + str(V_water) + " " + str(V_air) + " " + str(Roc_mass) +" "+ str(T) + " " + str(rod_lenght) + " " + str(rod_inside_diameter)+ "\n")
-        
-        # Local output variables declaration
-        Ic = float(0)
-        max_h = float(0)
-        total_time = float(0)
-        delta_v = float(0)
 
-        # Local variables for simulation
-        s = float(0.0)
-        vrod = float(0.0)
+    # Local output variables declaration
+    Ic = float(0)
+    total_time = float(0)
+    delta_v = float(0)
 
-        # V_air fix for existing rod
-        V_air = V_air - At * rod_lenght
+    # Local variables for simulation
+    s = float(0.0)
+    vrod = float(0.0)
 
-        # Define adiabatic constant
-        C_const = P_ins * pow(V_air, k_const)
-        
-        # Calculate mass of air
-        mass_air = P_ins * V_air / (T * Rs)
-        mass_propelant = mass_air + V_water * water_density
-        total_time = 0
-        #print(str(Roc_mass) + " " + str(mass_propelant))
+    # V_air fix for existing rod
+    V_air = V_air - At * rod_lenght
 
-        if(rod_inside_diameter > 0 and rod_lenght > 0):
-            while(s < rod_lenght):
-                # Update total_time
-                total_time = total_time + delta_t
+    if V_air <= 0:
+        raise ValueError
 
-                # Calculate Ft and Ic
-                Ft = P_ins * At * efficiency_opt_rod
-                
-                # Update impuls
-                Ic += Ft * delta_t
+    # Define adiabatic constant
+    C_const = P_ins * math.pow(V_air, k_const)
 
-                arod = Ft / Roc_mass
-                vrod += delta_t * arod
-                delta_v = vrod
+    # Calculate mass of air
+    mass_air = P_ins * V_air / (T * Rs)
+    mass_propelant = mass_air + V_water * water_density
 
-                s += vrod * delta_t + 0.5 * arod * delta_t * delta_t
-                #print(str(Roc_mass))
+    if(rod_inside_diameter > 0 and rod_lenght > 0):
+        while(s < rod_lenght):
+            # Update total_time
+            total_time = total_time + delta_t
 
-        if(rod_inside_diameter == 0 and rod_lenght > 0):
-            while(s < rod_lenght):
-                # Array update
-                #array_time.append(total_time)
-                total_time = total_time + delta_t
+            # Calculate Ft and Ic
+            Ft = P_ins * At * efficiency_opt_rod
 
-                #array_mass.append(Roc_mass)
-                #array_V_air.append(V_air)
-                #array_V_water.append(V_water)
-                
-                #array_pressure.append(P_ins)
-                #array_temperature.append(T)
-
-                # Calculate Ft and Ic
-                Ft = P_ins * At * efficiency_opt_rod
-                #array_Ft.append(Ft)
-                Ic += Ft * delta_t
-
-                arod = Ft / Roc_mass
-                vrod += delta_t * arod
-                delta_v = vrod
-
-                s += vrod * delta_t + 0.5 * arod * delta_t * delta_t
-
-                delta_V = At * vrod * delta_t
-                V_air += delta_V
-
-                P_ins = C_const / pow(V_air, k_const)
-
-                T = (P_ins * V_air) / (mass_air * Rs)
-                #print(str(Roc_mass))
-
-
-
-        # Loop for water phase, handles models that push out only fraction of water inside
-        while(float(V_water) > float(0) and float(P_ins) > float(P_atm)):  
-            # Update time array for plot
-            #array_time.append(total_time)
-            total_time = total_time + delta_t 
-
-            # Calculate thurst
-            Ft = 2 * At * (P_ins - P_atm) * efficiency_opt_water
-            #array_Ft.append(Ft)
+            # Update impuls
             Ic += Ft * delta_t
 
-            ve = math.sqrt(2 * (P_ins - P_atm) / water_density)
+            arod = Ft / Roc_mass
+            vrod += delta_t * arod
+            delta_v = vrod
 
-            # Calculate change of volume
-            delta_V = At * ve * delta_t
+            s += vrod * delta_t + 0.5 * arod * delta_t * delta_t
 
-            # Update volume arrays
-            #array_V_water.append(V_water)
-            #array_V_air.append(V_air)
+    if(rod_inside_diameter == 0 and rod_lenght > 0):
+        while(s < rod_lenght):
+            total_time = total_time + delta_t
 
-            # Calculate temperature
-            T = P_ins * V_air / (mass_air * Rs)
-            #array_temperature.append(T)
-
-            # Update mass array
-            #array_mass.append(Roc_mass)
-            Roc_mass = Roc_mass - delta_V * water_density
-
-            # Update delta_v
-            delta_v = delta_v + delta_t * Ft / Roc_mass
-
-
-            # Update volume values
-            V_air = V_air + delta_V
-            V_water = V_water - delta_V
-            
-            # Calculate pressure and update array
-            #array_pressure.append(P_ins)
-            P_ins = C_const * pow(V_air, -k_const)
-            #print(str(Roc_mass))
-            
-        # Loop for Mach 1 on exit
-        while(P_ins > P_atm and P_ins/P_atm >= pow((k_const+1)/2, k_const/(k_const-1))):
-            # Update time array for plot
-            #array_time.append(total_time)
-            total_time = total_time + delta_t 
-
-            # Add values that are not changing for plot            
-            #array_V_water.append(V_water)
-            #array_V_air.append(V_air)
-
-
-            Tt = T * 2 / (k_const + 1)
-
-            dot_m = P_ins * At * pow(2/(k_const+1), 0.5 * (k_const+1)/(k_const-1)) * math.sqrt(k_const/(Rs*T))
-            
-            ve_air = math.sqrt(k_const * Rs * Tt)
-
-            P_throat = pow(2 / (k_const + 1), k_const / (k_const - 1)) * P_ins
-            Ft = (dot_m * ve_air + At * (P_throat - P_atm)) * efficiency_opt_gas
-            array_Ft.append(Ft)
-            Ic += Ft * delta_t
-            
-            delta_m = dot_m * delta_t
-            
-            # Update rocket mass
-            Roc_mass = Roc_mass - delta_m
-            #array_mass.append(Roc_mass)
-
-             # Update delta_v
-            delta_v = delta_v + delta_t * Ft / Roc_mass
-
-            mass_air = mass_air - delta_m
-
-
-            T = (P_ins / Rs) * pow(V_air / (mass_air + delta_m), k_const) * pow(V_air / mass_air, 1 - k_const)
-            #array_temperature.append(T)
-
-            P_ins = mass_air * Rs * T / V_air
-            #array_pressure.append(P_ins)
-            #print(str(Roc_mass))
-
-        while(P_ins > P_atm):     
-            # Update time array for plot
-            #array_time.append(total_time)
-            total_time = total_time + delta_t 
-
-            # Add values that are not changing for plot           
-            #array_V_water.append(V_water)
-            #array_V_air.append(V_air)
-
-            Mach = math.sqrt(2 / (k_const-1) * (pow(P_ins / P_atm, (k_const-1) / k_const) - 1))
-
-            Tt = T / (1 + 0.5 * (k_const-1) * Mach * Mach)
-
-            ve_air = Mach * math.sqrt(k_const * Rs * Tt)
-
-            density_chamber = mass_air / V_air
-            density_throat = density_chamber / pow(1 + 0.5 * (k_const - 1) * Mach * Mach, 1 / (k_const-1))
-
-            dot_m = At * density_throat * ve_air
-
-            Ft = dot_m * ve_air * efficiency_opt_gas
-            #array_Ft.append(Ft)
+            # Calculate Ft and Ic
+            Ft = P_ins * At * efficiency_opt_rod
             Ic += Ft * delta_t
 
-            delta_m = dot_m * delta_t
+            arod = Ft / Roc_mass
+            vrod += delta_t * arod
+            delta_v = vrod
 
-            # Update rocket mass
-            Roc_mass = Roc_mass - delta_m
-            #array_mass.append(Roc_mass)
+            s += vrod * delta_t + 0.5 * arod * delta_t * delta_t
 
-            # Update delta_v
-            delta_v = delta_v + delta_t * Ft / Roc_mass
+            delta_V = At * vrod * delta_t
+            V_air += delta_V
 
-            mass_air = mass_air - delta_m
+            P_ins = C_const / math.pow(V_air, k_const)
 
-            T = (P_ins / Rs) * pow(V_air / (mass_air + delta_m), k_const) * pow(V_air / mass_air, 1 - k_const)
-            #array_temperature.append(T)
+            T = (P_ins * V_air) / (mass_air * Rs)
 
-            P_ins = mass_air * Rs * T / V_air
-            #array_pressure.append(P_ins)
-            #print(str(Roc_mass))
-        
-        #print(str(Ic) + "\n")
-        return [Ic, total_time, Ic / (mass_propelant * 9.81), delta_v]
-    except ValueError:
-        # Handle the case where entered value is not valid
-        error_label_r.config(text="Invalid input.")
+    equilibrium_volume = math.pow(C_const / P_atm, 1 / k_const)
+    while V_water > 0 and P_ins > P_atm:
+        flow = At * math.sqrt(2 * (P_ins - P_atm) / water_density)
+        expelled, duration, at_balance = Liquid_CalculateStep(flow, V_water, V_air, equilibrium_volume)
+        Ft = 2 * At * (P_ins - P_atm) * efficiency_opt_water
+        Ic += Ft * duration
+        total_time += duration
+        Roc_mass -= expelled * water_density
+        delta_v += duration * Ft / Roc_mass
+        V_air += expelled
+        V_water -= expelled
+        P_ins = P_atm if at_balance else C_const * math.pow(V_air, -k_const)
+        T = P_ins * V_air / (mass_air * Rs)
 
+    # Loop for Mach 1 on exit
+    while(P_ins > P_atm and P_ins/P_atm >= math.pow((k_const+1)/2, k_const/(k_const-1))):
+        total_time = total_time + delta_t
+
+        Tt = T * 2 / (k_const + 1)
+
+        dot_m = P_ins * At * math.pow(2/(k_const+1), 0.5 * (k_const+1)/(k_const-1)) * math.sqrt(k_const/(Rs*T))
+
+        ve_air = math.sqrt(k_const * Rs * Tt)
+
+        P_throat = math.pow(2 / (k_const + 1), k_const / (k_const - 1)) * P_ins
+        Ft = (dot_m * ve_air + At * (P_throat - P_atm)) * efficiency_opt_gas
+        Ic += Ft * delta_t
+
+        delta_m = dot_m * delta_t
+
+        # Update rocket mass
+        Roc_mass = Roc_mass - delta_m
+
+         # Update delta_v
+        delta_v = delta_v + delta_t * Ft / Roc_mass
+
+        mass_air = mass_air - delta_m
+
+        T = (P_ins / Rs) * math.pow(V_air / (mass_air + delta_m), k_const) * math.pow(V_air / mass_air, 1 - k_const)
+
+        P_ins = mass_air * Rs * T / V_air
+
+    while(P_ins > P_atm):
+        total_time = total_time + delta_t
+
+        Mach = math.sqrt(2 / (k_const-1) * (math.pow(P_ins / P_atm, (k_const-1) / k_const) - 1))
+
+        Tt = T / (1 + 0.5 * (k_const-1) * Mach * Mach)
+
+        ve_air = Mach * math.sqrt(k_const * Rs * Tt)
+
+        density_chamber = mass_air / V_air
+        density_throat = density_chamber / math.pow(1 + 0.5 * (k_const - 1) * Mach * Mach, 1 / (k_const-1))
+
+        dot_m = At * density_throat * ve_air
+
+        Ft = dot_m * ve_air * efficiency_opt_gas
+        Ic += Ft * delta_t
+
+        delta_m = dot_m * delta_t
+
+        # Update rocket mass
+        Roc_mass = Roc_mass - delta_m
+
+        # Update delta_v
+        delta_v = delta_v + delta_t * Ft / Roc_mass
+
+        mass_air = mass_air - delta_m
+
+        T = (P_ins / Rs) * math.pow(V_air / (mass_air + delta_m), k_const) * math.pow(V_air / mass_air, 1 - k_const)
+
+        P_ins = mass_air * Rs * T / V_air
+
+    return [Ic, total_time, Ic / (mass_propelant * 9.81), delta_v]
+
+
+def Gas_ReadProperties(name, ratio_entry, constant_entry):
+    if name == "Custom":
+        return float(ratio_entry.get()), float(constant_entry.get())
+    properties = {
+        "Air": (1.4, 287), "Argon": (1.67, 208), "Helium": (1.66, 2077),
+        "Hydrogen": (1.41, 4124), "Nitrogen": (1.4, 297), "CO2": (1.3, 188),
+        "Xenon": (1.65, 8.314462618 / 0.131293),
+    }
+    if name not in properties:
+        raise ValueError("Unknown gas.")
+    return properties[name]
 
 
 # MAIN OPTIMALIZATION FUNCTION
 def optimalize():
     global opt_variable_name
 
-    array_opt_x.clear()
-    array_opt_Ic.clear()
-    array_opt_tc.clear()
-    array_opt_delta_v.clear()
-    array_opt_Ist.clear()
-
-    gas_name = choosen_gas_opt.get()
-
-    if(gas_name == "Air"):
-        k_const = 1.4
-        Rs = 287
-    if(gas_name == "Argon"):
-        k_const = 1.67
-        Rs = 208
-    if(gas_name == "Helium"):
-        k_const = 1.66
-        Rs = 2077
-    if(gas_name == "Hydrogen"):
-        k_const = 1.41
-        Rs = 4124
-    if(gas_name == "Nitrogen"):
-        k_const = 1.4
-        Rs = 297 
-    if(gas_name == "CO2"):
-        k_const = 1.3
-        Rs = 188
-    if(gas_name == "Xenon"):
-        k_const = 1.65
-        Rs = 208
-
-
     try:
-        if(gas_name == "Custom"):
-            k_const = float(entry_combobox1_opt.get())
-            Rs = float(entry_combobox2_opt.get())
-
+        k_const, Rs = Gas_ReadProperties(choosen_gas_opt.get(), entry_combobox1_opt, entry_combobox2_opt)
         water_density = float(entry_6_r.get())
 
-        # Entry values read
-        P_ins = float(entry_0_r.get())*100000
-        At = 3.1415*pow(0.001*float(entry_1_r.get())/2, 2)
-        V_total = float(entry_2_r.get())*0.001
-        water_content = float(entry_3_r.get()) * 0.01
-        V_air = float(V_total - water_content * V_total)
-        V_water = float(water_content * V_total)
-        dry_mass = float(entry_4_r.get())
-        T = float(entry_5_r.get())+273.15
-        rod_lenght = float(entry_launch_lenght_opt.get()) * 0.001
-        rod_inside_diameter = float(entry_launch_diameter_opt.get()) * 0.001
+        # Keep the grid in the units shown in the form. Convert one point at a time.
+        entries = (entry_0_r, entry_1_r, entry_2_r, entry_3_r, entry_4_r, entry_5_r)
+        parameters = {name: float(entry.get()) for name, entry in zip(options_variable_opt, entries)}
+        rod_length = float(entry_launch_lenght_opt.get()) / 1000
+        rod_diameter = float(entry_launch_diameter_opt.get()) / 1000
+        variable = choosen_opt_variable.get()
+        lower = float(entry_opt_min.get())
+        upper = float(entry_opt_max.get())
+        intervals = int(entry_opt_itteration.get())
+        if variable not in parameters or intervals < 1 or upper <= lower:
+            raise ValueError
+        if not all(math.isfinite(v) for v in (lower, upper, upper - lower, k_const, Rs,
+                                              water_density, rod_length, rod_diameter)):
+            raise ValueError
+        if k_const <= 1 or Rs <= 0 or water_density <= 0 or rod_length < 0 or rod_diameter < 0:
+            raise ValueError
 
-        
-        # Error safety net
-        if(P_ins <= 0):
-            raise ValueError
-        if(k_const <= 0):
-            raise ValueError
-        if(Rs <= 0):
-            raise ValueError
-        if(water_density <= 0):
-            raise ValueError
-        if(At <= 0):
-            raise ValueError
-        if(V_total <= 0):
-            raise ValueError
-        if(water_content < 0 or water_content >= 1):
-            raise ValueError
-        if(dry_mass <= 0):
-            raise ValueError
-        if(T <= 0):
-            raise ValueError
-        if(rod_inside_diameter < 0):
-            raise ValueError
-        if(rod_lenght < 0):
-            raise ValueError
-        if(rod_inside_diameter > 0.001 * float(entry_1_r.get())):
-            raise ValueError
-        
-        
-        s = float(0.0)
-        vrod = float(0.0)
-
-        # V_air fix for existing rod
-        V_air = V_air - At * rod_lenght
-
-        # Define adiabatic constant
-        C_const = P_ins * pow(V_air, k_const)
-
-        
-        # Calculate mass of air
-        mass_air = P_ins * V_air / (T * Rs)
-        mass_propelant = mass_air + V_water * water_density
-
-        Roc_mass = dry_mass + mass_propelant
-
-        # Get Optimalization variables
-        opt_var = choosen_opt_variable.get()
-        opt_range_min = float(entry_opt_min.get())
-        opt_range_max = float(entry_opt_max.get())
-        opt_it = int(entry_opt_itteration.get())
-
-        # Error safety net for optimalization variables
-        if(opt_range_max <= opt_range_min):
-            raise ValueError
-        if(opt_var == "Water content"):
-            if(opt_range_min < 0 or opt_range_max >= 100):
+        x_values, impulses, durations, specific_impulses, velocity_changes = [], [], [], [], []
+        for index in range(intervals + 1):
+            x = upper if index == intervals else lower + (upper - lower) * (index / intervals)
+            parameters[variable] = x
+            pressure = parameters["Pressure"] * 100000
+            diameter = parameters["Throat"] / 1000
+            volume = parameters["Volume"] / 1000
+            fill = parameters["Water content"] / 100
+            dry_mass = parameters["Dry mass"]
+            temperature = parameters["Gas temperature"] + 273.15
+            if not all(math.isfinite(v) for v in (pressure, diameter, volume, fill, dry_mass, temperature)):
                 raise ValueError
-        if(opt_range_min == 0 and (opt_var == "Throat" or opt_var == "Volume")):
-            raise ValueError
-        if(opt_it <= 0 and opt_var != "Gas temperature"):
-            raise ValueError
-        if(opt_var == "Gas temperature" and opt_range_min < -273):
-            raise ValueError
+            if min(pressure, diameter, volume, dry_mass, temperature) <= 0 or not 0 <= fill < 1:
+                raise ValueError
+            if rod_diameter >= diameter:
+                raise ValueError
+            area = math.pi * (diameter / 2) ** 2
+            water = volume * fill
+            air = volume - water
+            free_air = air - area * rod_length
+            if free_air <= 0 or area <= 0:
+                raise ValueError
+            mass = dry_mass + water * water_density + pressure * free_air / (temperature * Rs)
+            impulse, duration, specific, velocity = opt_sim(
+                k_const, Rs, water_density, pressure, area, air, water, mass, temperature,
+                rod_length, rod_diameter)
+            x_values.append(x)
+            impulses.append(impulse)
+            durations.append(duration)
+            specific_impulses.append(specific)
+            velocity_changes.append(velocity)
 
-
-        opt_variable_name = opt_var
-
-        if(opt_var == "Pressure"):
-            opt_range_min *= 100000
-            opt_range_max *= 100000
-            opt_eps = (opt_range_max - opt_range_min) / float(opt_it)
-            
-            for i in range(opt_it + 1):
-                array_opt_x.append(opt_range_min)
-                #print(str(opt_range_min) + "\n")
-
-                mass_air = opt_range_min * V_air / (T * Rs)
-                mass_propelant = mass_air + V_water * water_density
-
-                Roc_mass = dry_mass + mass_propelant
-
-                temp_data_opt = opt_sim(k_const, Rs, water_density, opt_range_min, At, V_air, V_water, Roc_mass, T, rod_lenght, rod_inside_diameter)
-                array_opt_Ic.append(temp_data_opt[0])
-                array_opt_tc.append(temp_data_opt[1])
-                array_opt_Ist.append(temp_data_opt[2])
-                array_opt_delta_v.append(temp_data_opt[3])
-
-                opt_range_min += opt_eps
-
-        if(opt_var == "Throat"):
-            opt_range_min = 3.1415*pow(0.001*opt_range_min/2, 2)
-            opt_range_max = 3.1415*pow(0.001*opt_range_max/2, 2)
-            opt_eps = (opt_range_max - opt_range_min) / float(opt_it)
-            
-            for i in range(opt_it + 1):
-                array_opt_x.append(opt_range_min)
-                #print(str(opt_range_min) + "\n")
-
-                mass_air = P_ins * V_air / (T * Rs)
-                mass_propelant = mass_air + V_water * water_density
-
-                Roc_mass = dry_mass + mass_propelant
-
-                temp_data_opt = opt_sim(k_const, Rs, water_density, P_ins, opt_range_min, V_air, V_water, Roc_mass, T, rod_lenght, rod_inside_diameter)
-                array_opt_Ic.append(temp_data_opt[0])
-                array_opt_tc.append(temp_data_opt[1])
-                array_opt_Ist.append(temp_data_opt[2])
-                array_opt_delta_v.append(temp_data_opt[3])
-
-                opt_range_min += opt_eps
-
-        if(opt_var == "Volume"):
-            opt_range_min *= 0.001
-            opt_range_max *= 0.001
-            opt_eps = (opt_range_max - opt_range_min) / float(opt_it)
-            
-            for i in range(opt_it + 1):
-                array_opt_x.append(opt_range_min)
-                #print(str(opt_range_min) + "\n")
-
-                V_air = opt_range_min - water_content * opt_range_min
-                V_water = water_content * opt_range_min
-
-                mass_air = P_ins * V_air / (T * Rs)
-                mass_propelant = mass_air + V_water * water_density
-
-                Roc_mass = dry_mass + mass_propelant
-
-                temp_data_opt = opt_sim(k_const, Rs, water_density, P_ins, At, V_air, V_water, Roc_mass, T, rod_lenght, rod_inside_diameter)
-                array_opt_Ic.append(temp_data_opt[0])
-                array_opt_tc.append(temp_data_opt[1])
-                array_opt_Ist.append(temp_data_opt[2])
-                array_opt_delta_v.append(temp_data_opt[3])
-
-                opt_range_min += opt_eps
-        if(opt_var == "Water content"):
-            opt_range_min *= 0.01
-            opt_range_max *= 0.01
-            opt_eps = (opt_range_max - opt_range_min) / float(opt_it)
-            
-            for i in range(opt_it + 1):
-                array_opt_x.append(opt_range_min)
-                #print(str(opt_range_min) + "\n")
-
-                V_air = float(V_total - opt_range_min * V_total)
-                V_water = float(opt_range_min * V_total)
-
-                mass_air = P_ins * V_air / (T * Rs)
-                mass_propelant = mass_air + V_water * water_density
-
-                Roc_mass = dry_mass + mass_propelant
-
-                temp_data_opt = opt_sim(k_const, Rs, water_density, float(P_ins), At, V_air, V_water, Roc_mass, T, rod_lenght, rod_inside_diameter)
-                array_opt_Ic.append(temp_data_opt[0])
-                array_opt_tc.append(temp_data_opt[1])
-                array_opt_Ist.append(temp_data_opt[2])
-                array_opt_delta_v.append(temp_data_opt[3])
-
-                opt_range_min += opt_eps
-
-        if(opt_var == "Dry mass"):
-            #opt_range_max *= 0.01
-            opt_eps = (opt_range_max - opt_range_min) / float(opt_it)
-            
-            for i in range(opt_it + 1):
-                array_opt_x.append(opt_range_min)
-                #print(str(opt_range_min) + "\n")
-
-                mass_air = P_ins * V_air / (T * Rs)
-                mass_propelant = mass_air + V_water * water_density
-
-                Roc_mass = opt_range_min + mass_propelant
-                #print(str(Roc_mass) + "\n")
-
-                temp_data_opt = opt_sim(k_const, Rs, water_density, float(P_ins), At, V_air, V_water, Roc_mass, T, rod_lenght, rod_inside_diameter)
-                
-                array_opt_Ic.append(temp_data_opt[0])
-                array_opt_tc.append(temp_data_opt[1])
-                array_opt_Ist.append(temp_data_opt[2])
-                array_opt_delta_v.append(temp_data_opt[3])
-
-                opt_range_min += opt_eps
-
-        if(opt_var == "Gas temperature"):
-            opt_range_min += 273.15
-            opt_range_max += 273.15
-            opt_eps = (opt_range_max - opt_range_min) / float(opt_it)
-            
-            for i in range(opt_it + 1):
-                array_opt_x.append(opt_range_min)
-                #print(str(opt_range_min) + "\n")
-
-                mass_air = P_ins * V_air / (opt_range_min * Rs)
-                mass_propelant = mass_air + V_water * water_density
-
-                Roc_mass = dry_mass + mass_propelant
-
-                temp_data_opt = opt_sim(k_const, Rs, water_density, float(P_ins), At, V_air, V_water, Roc_mass, opt_range_min, rod_lenght, rod_inside_diameter)
-                array_opt_Ic.append(temp_data_opt[0])
-                array_opt_tc.append(temp_data_opt[1])
-                array_opt_Ist.append(temp_data_opt[2])
-                array_opt_delta_v.append(temp_data_opt[3])
-
-                opt_range_min += opt_eps
-
-
-
+        units = ("bar", "mm", "L", "%", "kg", "°C")
+        opt_variable_name = f"{variable} [{units[options_variable_opt.index(variable)]}]"
+        array_opt_x[:] = x_values
+        array_opt_Ic[:] = impulses
+        array_opt_tc[:] = durations
+        array_opt_Ist[:] = specific_impulses
+        array_opt_delta_v[:] = velocity_changes
         plot_opt_Ic()
 
         # Erase error message
         error_label_r.config(text="")
-    except ValueError:
+    except (ValueError, ArithmeticError):
         # Handle the case where entered value is not valid
         error_label_r.config(text="Invalid input.")
 
@@ -626,73 +382,38 @@ def simulate():
     global engine_full_mass
     # Output variables declaration
     Ic = float(0)
-    max_h = float(0)
     total_time = float(0)
     delta_v = float(0)
 
-    gas_name = choosen_gas.get()
-
     try:
-        if(gas_name == "Air"):
-            k_const = 1.4
-            Rs = 287
-        if(gas_name == "Argon"):
-            k_const = 1.67
-            Rs = 208
-        if(gas_name == "Helium"):
-            k_const = 1.66
-            Rs = 2077
-        if(gas_name == "Hydrogen"):
-            k_const = 1.41
-            Rs = 4124
-        if(gas_name == "Nitrogen"):
-            k_const = 1.4
-            Rs = 297 
-        if(gas_name == "CO2"):
-            k_const = 1.3
-            Rs = 188
-        if(gas_name == "Xenon"):
-            k_const = 1.65
-            Rs = 208
-        if(gas_name == "Custom"):
-            k_const = float(entry_combobox1.get())
-            Rs = float(entry_combobox2.get())
-
+        k_const, Rs = Gas_ReadProperties(choosen_gas.get(), entry_combobox1, entry_combobox2)
         water_density = float(entry_6.get())
     
-        # Clear total_time value
-        total_time = 0
-        Ic = 0
-        delta_v = 0
-
-        # Clear all arrays
-        array_time.clear()
-        array_h.clear()
-        array_Ft.clear()
-        array_mass.clear()
-        array_temperature.clear()
-        array_pressure.clear()
-        array_V_water.clear()
-        array_V_air.clear()
+        times, forces, masses, temperatures, pressures, water_volumes, gas_volumes = (
+            [], [], [], [], [], [], []
+        )
 
         # Entry values read
         P_ins = float(entry_0.get())*100000
-        At = 3.1415*pow(0.001*float(entry_1.get())/2, 2)
+        At = math.pi * (0.001 * float(entry_1.get()) / 2) ** 2
         V_total = float(entry_2.get())*0.001
         water_content = float(entry_3.get()) * 0.01
         V_air = V_total - water_content * V_total
         V_water = water_content * V_total
         dry_mass = float(entry_4.get())
-        engine_dry_mass = dry_mass
         T = float(entry_5.get())+273.15
         rod_lenght = float(entry_launch_lenght.get()) * 0.001
         rod_inside_diameter = float(entry_launch_diameter.get()) * 0.001
 
 
         # Error safety net
+        if not all(math.isfinite(value) for value in
+                   (P_ins, k_const, Rs, water_density, At, V_total, water_content, dry_mass,
+                    T, rod_inside_diameter, rod_lenght)):
+            raise ValueError
         if(P_ins <= 0):
             raise ValueError
-        if(k_const <= 0):
+        if(k_const <= 1):
             raise ValueError
         if(Rs <= 0):
             raise ValueError
@@ -721,32 +442,35 @@ def simulate():
         # V_air fix for existing rod
         V_air = V_air - At * rod_lenght
 
+        if V_air <= 0:
+            raise ValueError
+
         # Define adiabatic constant
-        C_const = P_ins * pow(V_air, k_const)
+        C_const = P_ins * math.pow(V_air, k_const)
 
         # Calculate mass of air
         mass_air = P_ins * V_air / (T * Rs)
         mass_propelant = mass_air + V_water * water_density
 
         Roc_mass = dry_mass + mass_propelant
-        engine_full_mass = Roc_mass
+        full_mass = Roc_mass
 
         if(rod_inside_diameter > 0 and rod_lenght > 0):
             while(s < rod_lenght):
                 # Array update
-                array_time.append(total_time)
+                times.append(total_time)
                 total_time = total_time + delta_t
                 
-                array_V_water.append(V_water)
-                array_V_air.append(V_air)
+                water_volumes.append(V_water)
+                gas_volumes.append(V_air)
 
-                array_mass.append(Roc_mass)
-                array_pressure.append(P_ins)
-                array_temperature.append(T)
+                masses.append(Roc_mass)
+                pressures.append(P_ins)
+                temperatures.append(T)
 
                 # Calculate Ft and Ic
                 Ft = (P_ins * At) * efficiency_sim_rod
-                array_Ft.append(Ft)
+                forces.append(Ft)
                 Ic += Ft * delta_t
 
                 arod = Ft / Roc_mass
@@ -758,19 +482,19 @@ def simulate():
         if(rod_inside_diameter == 0 and rod_lenght > 0):
             while(s < rod_lenght):
                 # Array update
-                array_time.append(total_time)
+                times.append(total_time)
                 total_time = total_time + delta_t
 
-                array_mass.append(Roc_mass)
-                array_V_air.append(V_air)
-                array_V_water.append(V_water)
+                masses.append(Roc_mass)
+                gas_volumes.append(V_air)
+                water_volumes.append(V_water)
                 
-                array_temperature.append(T)
-                array_pressure.append(P_ins)
+                temperatures.append(T)
+                pressures.append(P_ins)
 
                 # Calculate Ft and Ic
                 Ft = (P_ins * At) * efficiency_sim_rod
-                array_Ft.append(Ft)
+                forces.append(Ft)
                 Ic += Ft * delta_t
 
                 arod = Ft / Roc_mass
@@ -784,80 +508,63 @@ def simulate():
                 delta_V = At * vrod * delta_t
                 V_air += delta_V
 
-                P_ins = C_const / pow(V_air, k_const)
+                P_ins = C_const / math.pow(V_air, k_const)
 
                 T = (P_ins * V_air) / (mass_air * Rs)
 
 
-        # Loop for water phase, handles models that push out only fraction of water inside
-        while(V_water > 0 and P_ins > P_atm):  
-            # Update time array for plot
-            array_time.append(total_time)
-            total_time = total_time + delta_t 
+        equilibrium_volume = math.pow(C_const / P_atm, 1 / k_const)
+        while V_water > 0 and P_ins > P_atm:
+            flow = At * math.sqrt(2 * (P_ins - P_atm) / water_density)
+            expelled, duration, at_balance = Liquid_CalculateStep(flow, V_water, V_air, equilibrium_volume)
+            Ft = 2 * At * (P_ins - P_atm) * efficiency_sim_water
+            times.append(total_time)
+            forces.append(Ft)
+            masses.append(Roc_mass)
+            pressures.append(P_ins)
+            temperatures.append(T)
+            water_volumes.append(V_water)
+            gas_volumes.append(V_air)
 
-            # Calculate thurst
-            Ft = (2 * At * (P_ins - P_atm)) * efficiency_sim_water
-            array_Ft.append(Ft)
-            Ic += Ft * delta_t
-
-            ve = math.sqrt(2 * (P_ins - P_atm) / water_density)
-
-            # Calculate change of volume
-            delta_V = At * ve * delta_t
-
-            # Update volume arrays
-            array_V_water.append(V_water)
-            array_V_air.append(V_air)
-
-            # Calculate temperature
+            Ic += Ft * duration
+            total_time += duration
+            Roc_mass -= expelled * water_density
+            delta_v += duration * Ft / Roc_mass
+            V_air += expelled
+            V_water -= expelled
+            P_ins = P_atm if at_balance else C_const * math.pow(V_air, -k_const)
             T = P_ins * V_air / (mass_air * Rs)
-            array_temperature.append(T)
 
-            # Update mass array
-            array_mass.append(Roc_mass)
-            Roc_mass = Roc_mass - delta_V * water_density
-
-            # Update delta_v
-            delta_v = delta_v + delta_t * Ft / Roc_mass
-            #print(str(delta_v)+" "+ str(Ft / Roc_mass))
-
-
-            # Update volume values
-            V_air = V_air + delta_V
-            V_water = V_water - delta_V
-            
-            # Calculate pressure and update array
-            P_ins = C_const * pow(V_air, -k_const)
-            array_pressure.append(P_ins)
-            
         # Loop for Mach 1 on exit
-        while(P_ins > P_atm and P_ins/P_atm >= pow((k_const+1)/2, k_const/(k_const-1))):
+        while(P_ins > P_atm and P_ins/P_atm >= math.pow((k_const+1)/2, k_const/(k_const-1))):
             # Update time array for plot
-            array_time.append(total_time)
+            masses.append(Roc_mass)
+            pressures.append(P_ins)
+            temperatures.append(T)
+            times.append(total_time)
             total_time = total_time + delta_t 
 
             # Add values that are not changing for plot            
-            array_V_water.append(V_water)
-            array_V_air.append(V_air)
+            water_volumes.append(V_water)
+            gas_volumes.append(V_air)
 
 
             Tt = T * 2 / (k_const + 1)
 
-            dot_m = P_ins * At * pow(2/(k_const+1), 0.5 * (k_const+1)/(k_const-1)) * math.sqrt(k_const/(Rs*T))
+            dot_m = P_ins * At * math.pow(2/(k_const+1), 0.5 * (k_const+1)/(k_const-1)) * math.sqrt(k_const/(Rs*T))
             #print(str(dot_m))
             ve_air = math.sqrt(k_const * Rs * Tt)
             #print(str(ve_air))
-            P_throat = pow(2 / (k_const + 1), k_const / (k_const - 1)) * P_ins
+            P_throat = math.pow(2 / (k_const + 1), k_const / (k_const - 1)) * P_ins
             Ft = (dot_m * ve_air + At * (P_throat - P_atm)) * efficiency_sim_gas
             #print(str(Ft) + " " +str(At*(P_throat - P_atm)))
-            array_Ft.append(Ft)
+            forces.append(Ft)
             Ic += Ft * delta_t
             
             delta_m = dot_m * delta_t
             
             # Update rocket mass
             Roc_mass = Roc_mass - delta_m
-            array_mass.append(Roc_mass)
 
              # Update delta_v
             delta_v = delta_v + delta_t * Ft / Roc_mass
@@ -865,25 +572,26 @@ def simulate():
             mass_air = mass_air - delta_m
 
 
-            T = (P_ins / Rs) * pow(V_air / (mass_air + delta_m), k_const) * pow(V_air / mass_air, 1 - k_const)
-            array_temperature.append(T)
+            T = (P_ins / Rs) * math.pow(V_air / (mass_air + delta_m), k_const) * math.pow(V_air / mass_air, 1 - k_const)
 
             P_ins = mass_air * Rs * T / V_air
-            array_pressure.append(P_ins)
 
         #print("\n")
         
         # Loop for sub Mach 1 on exit
         while(P_ins > P_atm):     
             # Update time array for plot
-            array_time.append(total_time)
+            masses.append(Roc_mass)
+            pressures.append(P_ins)
+            temperatures.append(T)
+            times.append(total_time)
             total_time = total_time + delta_t 
 
             # Add values that are not changing for plot           
-            array_V_water.append(V_water)
-            array_V_air.append(V_air)
+            water_volumes.append(V_water)
+            gas_volumes.append(V_air)
 
-            Mach = math.sqrt(2 / (k_const-1) * (pow(P_ins / P_atm, (k_const-1) / k_const) - 1))
+            Mach = math.sqrt(2 / (k_const-1) * (math.pow(P_ins / P_atm, (k_const-1) / k_const) - 1))
             #print(str(Mach))
 
             Tt = T / (1 + 0.5 * (k_const-1) * Mach * Mach)
@@ -891,63 +599,53 @@ def simulate():
             ve_air = Mach * math.sqrt(k_const * Rs * Tt)
             #print(str(ve_air))
             density_chamber = mass_air / V_air
-            density_throat = density_chamber / pow(1 + 0.5 * (k_const - 1) * Mach * Mach, 1 / (k_const-1))
+            density_throat = density_chamber / math.pow(1 + 0.5 * (k_const - 1) * Mach * Mach, 1 / (k_const-1))
 
             dot_m = At * density_throat * ve_air
             #print(str(dot_m))
 
             Ft = (dot_m * ve_air) * efficiency_sim_gas
             #print(str(Ft))
-            array_Ft.append(Ft)
+            forces.append(Ft)
             Ic += Ft * delta_t
 
             delta_m = dot_m * delta_t
 
             # Update rocket mass
             Roc_mass = Roc_mass - delta_m
-            array_mass.append(Roc_mass)
 
             # Update delta_v
             delta_v = delta_v + delta_t * Ft / Roc_mass
 
             mass_air = mass_air - delta_m
 
-            T = (P_ins / Rs) * pow(V_air / (mass_air + delta_m), k_const) * pow(V_air / mass_air, 1 - k_const)
-            array_temperature.append(T)
+            T = (P_ins / Rs) * math.pow(V_air / (mass_air + delta_m), k_const) * math.pow(V_air / mass_air, 1 - k_const)
 
             P_ins = mass_air * Rs * T / V_air
-            array_pressure.append(P_ins)
 
 
 
-        # Erase error message
+        specific_impulse = Ic / (mass_propelant * 9.81)
+        text_widget_output = (
+            f"Ic = {Ic:.2f} Ns\ntc = {total_time:.2f} s\n"
+            f"Ist = {specific_impulse:.2f} s\ndelta_v = {delta_v:.2f} m/s\n\n"
+        )
+        array_time[:] = times
+        array_Ft[:] = forces
+        array_mass[:] = masses
+        array_temperature[:] = temperatures
+        array_pressure[:] = pressures
+        array_V_water[:] = water_volumes
+        array_V_air[:] = gas_volumes
+        engine_dry_mass = dry_mass
+        engine_full_mass = full_mass
         error_label.config(text="")
 
-        # Print  output values
-        '''
-        text_widget.insert(tk.END, "Ic = ")
-        text_widget.insert(tk.END, Ic) 
-        text_widget.insert(tk.END, "\n")
-
-        text_widget.insert(tk.END, "tc = ")
-        text_widget.insert(tk.END, total_time) 
-        text_widget.insert(tk.END, "\n")
-        
-        text_widget.insert(tk.END, "Ist = ")
-        text_widget.insert(tk.END, Ic / (mass_propelant * 9.81)) 
-        text_widget.insert(tk.END, "\n")
-
-        text_widget.insert(tk.END, "delta_v = ")
-        text_widget.insert(tk.END, delta_v) 
-        text_widget.insert(tk.END, "\n\n")
-        '''
-        text_widget_output = "Ic = {:.2f} Ns\n".format(Ic) + "tc = {:.2f} s\n".format(total_time) + "Ist = {:.2f} s\n".format(Ic / (mass_propelant * 9.81)) + "delta_v = {:.2f} m/s\n\n".format(delta_v)
-        
         text_widget.insert("1.0", text_widget_output)
         
         plot_Ft()
 
-    except ValueError:
+    except (ValueError, ArithmeticError):
         # Handle the case where entered value is not valid
         error_label.config(text="Invalid input.")
 
@@ -960,7 +658,7 @@ def plot_Ft():
         ax_left.plot(array_time, array_Ft, linestyle='-', color='b')
 
         # Set labels and title
-        ax_left.set_xlabel('Time[t]')
+        ax_left.set_xlabel('Time[s]')
         ax_left.set_ylabel('Thrust[N]')
         ax_left.set_title('Graph of thrust')
 
@@ -984,7 +682,7 @@ def plot_mass():
         ax_left.plot(array_time, array_mass, linestyle='-', color='b')
 
         # Set labels and title
-        ax_left.set_xlabel('Time[t]')
+        ax_left.set_xlabel('Time[s]')
         ax_left.set_ylabel('Mass[kg]')
         ax_left.set_title('Graph of mass')
 
@@ -1007,7 +705,7 @@ def plot_temperature():
         ax_left.plot(array_time, array_temperature, linestyle='-', color='b')
 
         # Set labels and title
-        ax_left.set_xlabel('Time[t]')
+        ax_left.set_xlabel('Time[s]')
         ax_left.set_ylabel('Temperature[K]')
         ax_left.set_title('Graph of temperature')
 
@@ -1027,12 +725,8 @@ def plot_pressure():
         # Clear the previous plot
         ax_left.clear()
 
-        # Change pressure unit to bar
-        for i in range(len(array_pressure)):
-            array_pressure[i] /= 100000
-
-        # Plot the new data
-        ax_left.plot(array_time, array_pressure, linestyle='-', color='b')
+        pressure_bar = [pressure_pa / 100000 for pressure_pa in array_pressure]
+        ax_left.plot(array_time, pressure_bar, linestyle='-', color='b')
 
         # Set labels and title
         ax_left.set_xlabel('Time[s]')
@@ -1060,9 +754,9 @@ def plot_volume():
         ax_left.plot(array_time, array_V_air, linestyle='-', color='c', label = "Air")
         
         # Set labels and title
-        ax_left.set_xlabel('Time[t]')
+        ax_left.set_xlabel('Time[s]')
         ax_left.set_ylabel('Volume in m^3')
-        ax_left.set_title('Graph of thrust')
+        ax_left.set_title('Graph of volume')
         ax_left.legend()
         # Update the canvas
         canvas_left.draw()  
@@ -1075,123 +769,80 @@ def plot_volume():
         error_label.config(text="Invalid input.")
 
 
-def save_to_file(entry_text):
+def Project_GetFields():
+    # Positional order is the on-disk contract with the original 28-line format.
+    return (
+        combobox, entry_combobox1, entry_combobox2, entry_launch_lenght,
+        entry_launch_diameter, entry_0, entry_1, entry_2, entry_3, entry_4, entry_5, entry_6,
+        combobox_variable_opt, entry_opt_min, entry_opt_max, entry_opt_itteration,
+        combobox_gas_opt, entry_combobox1_opt, entry_combobox2_opt, entry_launch_lenght_opt,
+        entry_launch_diameter_opt, entry_0_r, entry_1_r, entry_2_r, entry_3_r, entry_4_r,
+        entry_5_r, entry_6_r,
+    )
+
+
+def Efficiency_ParseValues(values):
+    coefficients = tuple(float(value) for value in values)
+    if not all(0 < value <= 1 for value in coefficients):
+        raise ValueError("Efficiency coefficients must be greater than 0 and at most 1.")
+    return coefficients
+
+
+def save_to_file():
     file_path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text files", "*.txt")])
-    if file_path:
-        with open(file_path, "w") as file:
-            # frame_simulate
-            file.write(choosen_gas.get()+"\n")
-            file.write(entry_combobox1.get()+"\n")
-            file.write(entry_combobox2.get()+"\n")
-            file.write(entry_launch_lenght.get()+"\n")
-            file.write(entry_launch_diameter.get()+"\n")
+    if not file_path:
+        return
 
-            # frame_left
-            file.write(entry_0.get()+"\n")
-            file.write(entry_1.get()+"\n")
-            file.write(entry_2.get()+"\n")
-            file.write(entry_3.get()+"\n")
-            file.write(entry_4.get()+"\n")
-            file.write(entry_5.get()+"\n")
-            file.write(entry_6.get()+"\n")
-
-            # frame_simulate_r
-            file.write(choosen_opt_variable.get()+"\n")
-            file.write(entry_opt_min.get()+"\n")
-            file.write(entry_opt_max.get()+"\n")
-            file.write(entry_opt_itteration.get()+"\n")
-            file.write(choosen_gas_opt.get()+"\n")
-            file.write(entry_combobox1_opt.get()+"\n")
-            file.write(entry_combobox2_opt.get()+"\n")
-            file.write(entry_launch_lenght_opt.get()+"\n")
-            file.write(entry_launch_diameter_opt.get()+"\n")
+    fields = [widget.get() for widget in Project_GetFields()]
+    fields.extend(map(str, (efficiency_sim_rod, efficiency_sim_water, efficiency_sim_gas,
+                            efficiency_opt_rod, efficiency_opt_water, efficiency_opt_gas)))
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=Path(file_path).parent,
+                                delete=False) as output:
+            temporary_path = Path(output.name)
+            output.write("\n".join(fields) + "\n")
+        os.replace(temporary_path, file_path)
+    except OSError as error:
+        messagebox.showerror("Save project", str(error))
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
-            # frame_right
-            file.write(entry_0_r.get()+"\n")
-            file.write(entry_1_r.get()+"\n")
-            file.write(entry_2_r.get()+"\n")
-            file.write(entry_3_r.get()+"\n")
-            file.write(entry_4_r.get()+"\n")
-            file.write(entry_5_r.get()+"\n")
-            file.write(entry_6_r.get()+"\n")
+def load_from_file():
+    global efficiency_sim_rod, efficiency_sim_water, efficiency_sim_gas
+    global efficiency_opt_rod, efficiency_opt_water, efficiency_opt_gas
 
-
-
-def load_from_file(entry_text):
-    array_load_file = []
     file_path = filedialog.askopenfilename(filetypes=[("Text files", "*.txt")])
-    if file_path:
-        with open(file_path, "r") as file:
-            line = file.readline()
-            # Continue reading lines until the end of the file
-            while line:
-                array_load_file.append(line.strip())  # .strip() removes leading and trailing whitespaces
-                line = file.readline()
+    if not file_path:
+        return
 
-    combobox.set(array_load_file[0])
+    fields = Project_GetFields()
+    try:
+        values = Path(file_path).read_text(encoding="utf-8-sig").splitlines()
+        if len(values) not in (len(fields), len(fields) + 6):
+            raise ValueError("Expected 28 project fields and optionally six efficiency coefficients.")
+        coefficients = Efficiency_ParseValues(values[len(fields):] or [1] * 6)
+        # Entries may contain an unfinished edit. Only the read-only selectors constrain text.
+        for index, widget in enumerate(fields):
+            if isinstance(widget, ttk.Combobox) and values[index] not in widget.cget("values"):
+                if widget is not combobox_variable_opt or values[index]:
+                    raise ValueError(f"Unknown selection on line {index + 1}.")
+    except (OSError, ValueError) as error:
+        messagebox.showerror("Load project", str(error))
+        return
 
-    entry_combobox1.delete(0, tk.END)
-    entry_combobox1.insert(0, array_load_file[1])
-    entry_combobox2.delete(0, tk.END)
-    entry_combobox2.insert(0, array_load_file[2])
-    entry_launch_lenght.delete(0, tk.END)
-    entry_launch_lenght.insert(0, array_load_file[3])
-    entry_launch_diameter.delete(0, tk.END)
-    entry_launch_diameter.insert(0, array_load_file[4])
-
-    entry_0.delete(0, tk.END)
-    entry_0.insert(0, array_load_file[5])
-    entry_1.delete(0, tk.END)
-    entry_1.insert(0, array_load_file[6])
-    entry_2.delete(0, tk.END)
-    entry_2.insert(0, array_load_file[7])
-    entry_3.delete(0, tk.END)
-    entry_3.insert(0, array_load_file[8])
-    entry_4.delete(0, tk.END)
-    entry_4.insert(0, array_load_file[9])
-    entry_5.delete(0, tk.END)
-    entry_5.insert(0, array_load_file[10])
-    entry_6.delete(0, tk.END)
-    entry_6.insert(0, array_load_file[11])
-
-    combobox_variable_opt.set(array_load_file[12])
-
-    entry_opt_min.delete(0, tk.END)
-    entry_opt_min.insert(0, array_load_file[13])
-    entry_opt_max.delete(0, tk.END)
-    entry_opt_max.insert(0, array_load_file[14])
-    entry_opt_itteration.delete(0, tk.END)
-    entry_opt_itteration.insert(0, array_load_file[15])
-    
-    combobox_gas_opt.set(array_load_file[16])
-    
-    entry_combobox1_opt.delete(0, tk.END)
-    entry_combobox1_opt.insert(0, array_load_file[17])
-    entry_combobox2_opt.delete(0, tk.END)
-    entry_combobox2_opt.insert(0, array_load_file[18])
-    entry_launch_lenght_opt.delete(0, tk.END)
-    entry_launch_lenght_opt.insert(0, array_load_file[19])
-    entry_launch_diameter_opt.delete(0, tk.END)
-    entry_launch_diameter_opt.insert(0, array_load_file[20])
+    for widget, value in zip(fields, values):
+        if isinstance(widget, ttk.Combobox):
+            widget.set(value)
+        else:
+            widget.delete(0, tk.END)
+            widget.insert(0, value)
+    (efficiency_sim_rod, efficiency_sim_water, efficiency_sim_gas,
+     efficiency_opt_rod, efficiency_opt_water, efficiency_opt_gas) = coefficients
 
 
-    entry_0_r.delete(0, tk.END)
-    entry_0_r.insert(0, array_load_file[21])
-    entry_1_r.delete(0, tk.END)
-    entry_1_r.insert(0, array_load_file[22])
-    entry_2_r.delete(0, tk.END)
-    entry_2_r.insert(0, array_load_file[23])
-    entry_3_r.delete(0, tk.END)
-    entry_3_r.insert(0, array_load_file[24])
-    entry_4_r.delete(0, tk.END)
-    entry_4_r.insert(0, array_load_file[25])
-    entry_5_r.delete(0, tk.END)
-    entry_5_r.insert(0, array_load_file[26])
-    entry_6_r.delete(0, tk.END)
-    entry_6_r.insert(0, array_load_file[27])
-    
-    
 def export_to_file():
     entry_window = tk.Toplevel(root)
     entry_window.title("Export data")
@@ -1273,21 +924,21 @@ def efficiency_sim_window():
     entry_window = tk.Toplevel(root)
     entry_window.title("Efficiency Simulation")
 
-    label_export_name = ttk.Label(entry_window, text="Launch rod efficiency:")
+    label_export_name = ttk.Label(entry_window, text="Launch rod efficiency (0 < value <= 1):")
     label_export_name.grid(row=0, column=0, columnspan=2, pady=5, sticky="w")
 
     entry_export_name = ttk.Entry(entry_window, width=10)
     entry_export_name.grid(row=0, column=2, pady=5)
     entry_export_name.insert(0, str(efficiency_sim_rod))  # Initialize with a default value
 
-    label_export_diameter = ttk.Label(entry_window, text="Liquid phase efficiency:")
+    label_export_diameter = ttk.Label(entry_window, text="Liquid phase efficiency (0 < value <= 1):")
     label_export_diameter.grid(row=1, column=0, columnspan=2, pady=5, sticky="w")
 
     entry_export_diameter = ttk.Entry(entry_window, width=10)
     entry_export_diameter.grid(row=1, column=2, pady=5)
     entry_export_diameter.insert(0, str(efficiency_sim_water))  # Initialize with a default value
 
-    label_export_lenght = ttk.Label(entry_window, text="Gas phase efficiency:")
+    label_export_lenght = ttk.Label(entry_window, text="Gas phase efficiency (0 < value <= 1):")
     label_export_lenght.grid(row=2, column=0, columnspan=2, pady=5, sticky="w")
 
     entry_export_lenght = ttk.Entry(entry_window, width=10)
@@ -1302,43 +953,36 @@ def efficiency_sim_save(entry_export_name, entry_export_diameter, entry_export_l
     global efficiency_sim_water
     global efficiency_sim_gas
     
-    # Expect error
     try:
-        efficiency_sim_rod = float(entry_export_name.get())
-        efficiency_sim_water = float(entry_export_diameter.get())
-        efficiency_sim_gas = float(entry_export_lenght.get())
+        coefficients = Efficiency_ParseValues((entry_export_name.get(), entry_export_diameter.get(),
+                                               entry_export_lenght.get()))
+    except ValueError as error:
+        messagebox.showerror("Efficiency", str(error))
+        return
+    efficiency_sim_rod, efficiency_sim_water, efficiency_sim_gas = coefficients
+    window.destroy()
 
-        if(efficiency_sim_rod <= 0 or efficiency_sim_water <= 0 or efficiency_sim_gas <= 0):
-            raise ValueError
-        if(efficiency_sim_rod > 100 or efficiency_sim_water > 100 or efficiency_sim_gas > 100):
-            raise ValueError
-        
-        window.destroy()
-    except ValueError:
-        messagebox.showinfo("Error", "Wrong input.")
-        efficiency_sim_rod = 1
-        efficiency_sim_water = 1
-        efficiency_sim_gas = 1
+
 
 def efficiency_opt_window():
     entry_window = tk.Toplevel(root)
     entry_window.title("Efficiency Optimalization")
 
-    label_export_name = ttk.Label(entry_window, text="Launch rod efficiency:")
+    label_export_name = ttk.Label(entry_window, text="Launch rod efficiency (0 < value <= 1):")
     label_export_name.grid(row=0, column=0, columnspan=2, pady=5, sticky="w")
 
     entry_export_name = ttk.Entry(entry_window, width=10)
     entry_export_name.grid(row=0, column=2, pady=5)
     entry_export_name.insert(0, str(efficiency_opt_rod))  # Initialize with a default value
 
-    label_export_diameter = ttk.Label(entry_window, text="Liquid phase efficiency:")
+    label_export_diameter = ttk.Label(entry_window, text="Liquid phase efficiency (0 < value <= 1):")
     label_export_diameter.grid(row=1, column=0, columnspan=2, pady=5, sticky="w")
 
     entry_export_diameter = ttk.Entry(entry_window, width=10)
     entry_export_diameter.grid(row=1, column=2, pady=5)
     entry_export_diameter.insert(0, str(efficiency_opt_water))  # Initialize with a default value
 
-    label_export_lenght = ttk.Label(entry_window, text="Gas phase efficiency:")
+    label_export_lenght = ttk.Label(entry_window, text="Gas phase efficiency (0 < value <= 1):")
     label_export_lenght.grid(row=2, column=0, columnspan=2, pady=5, sticky="w")
 
     entry_export_lenght = ttk.Entry(entry_window, width=10)
@@ -1353,24 +997,14 @@ def efficiency_opt_save(entry_export_name, entry_export_diameter, entry_export_l
     global efficiency_opt_water
     global efficiency_opt_gas
     
-    # Expect error
     try:
-        efficiency_opt_rod = float(entry_export_name.get())
-        efficiency_opt_water = float(entry_export_diameter.get())
-        efficiency_opt_gas = float(entry_export_lenght.get())
-
-        if(efficiency_opt_rod <= 0 or efficiency_opt_water <= 0 or efficiency_opt_gas <= 0):
-            raise ValueError
-        if(efficiency_opt_rod > 100 or efficiency_opt_water > 100 or efficiency_opt_gas > 100):
-            raise ValueError
-        
-        window.destroy()
-    except ValueError:
-        messagebox.showinfo("Error", "Wrong input.")
-        efficiency_opt_rod = 1
-        efficiency_opt_water = 1
-        efficiency_opt_gas = 1
-
+        coefficients = Efficiency_ParseValues((entry_export_name.get(), entry_export_diameter.get(),
+                                               entry_export_lenght.get()))
+    except ValueError as error:
+        messagebox.showerror("Efficiency", str(error))
+        return
+    efficiency_opt_rod, efficiency_opt_water, efficiency_opt_gas = coefficients
+    window.destroy()
 
 
 # Create the main Tkinter window
@@ -1380,8 +1014,8 @@ root.title("Water Rocket Simulator")
 menubar = tk.Menu(root)
 
 file_menu = tk.Menu(menubar, tearoff=0)
-file_menu.add_command(label="Save", command=lambda: save_to_file(entry_0))
-file_menu.add_command(label="Load", command=lambda: load_from_file(entry_0))
+file_menu.add_command(label="Save", command=save_to_file)
+file_menu.add_command(label="Load", command=load_from_file)
 file_menu.add_command(label="Export as .eng", command=lambda: export_to_file())
 
 menubar.add_cascade(label="File", menu=file_menu)
@@ -1542,7 +1176,8 @@ frame_plot_left = ttk.Frame(root, padding="10")
 frame_plot_left.grid(row=0, column=0, columnspan=4, sticky=(tk.W, tk.E, tk.N, tk.S))
 
 # Create a Matplotlib figure and a canvas to embed it in the Tkinter window
-fig_left, ax_left = plt.subplots(figsize=(screen_width / 200, screen_height / 150))
+fig_left = Figure(figsize=(screen_width / 200, screen_height / 150))
+ax_left = fig_left.subplots()
 canvas_left = FigureCanvasTkAgg(fig_left, master=frame_plot_left)
 canvas_widget = canvas_left.get_tk_widget()
 canvas_widget.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
@@ -1725,7 +1360,8 @@ frame_plot_right = ttk.Frame(root, padding="10")
 frame_plot_right.grid(row=0, column=4, columnspan=5, sticky=(tk.W, tk.E, tk.N, tk.S))
 
 # Create a Matplotlib figure and a canvas to embed it in the Tkinter window
-fig_right, ax_right = plt.subplots(figsize=(screen_width / 200, screen_height / 150))
+fig_right = Figure(figsize=(screen_width / 200, screen_height / 150))
+ax_right = fig_right.subplots()
 canvas_right = FigureCanvasTkAgg(fig_right, master=frame_plot_right)
 canvas_widget_right = canvas_right.get_tk_widget()
 canvas_widget_right.grid(row=0, column=0, columnspan=4, sticky=(tk.W, tk.E, tk.N, tk.S))

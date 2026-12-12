@@ -1,117 +1,100 @@
-# Water rocket simulator
+# （中文）水火箭模拟器
 
-## Application Purpose and Capabilities 
-This application simulates simple rocket engine, consisting of chamber with pressurized gas and liquid. Rocket thrust is generated through expulsion of either liquid or gas, caused by the expansion of gas. Users have the flexibility to select from a list of predefined gases or introduce custom ones.
+仓库包含 Windows 桌面版（C# / WinUI 3）和 Python 桌面版（Tkinter）。Windows 版支持多瓶会话、飞行曲线及 CSV / JSON 导出。Python 版支持发射杆阶段、参数扫描及 OpenRocket 的 `.eng` 导出。
 
-The simulation consists of three stages:
+## Python 版的应用目的与功能
 
-1. **Start from the launch rod** 
-2. **Liquid expulsion**
-3. **Gas expulsion**
+此程序模拟压力容器中气体的膨胀，以及液体和气体排出时产生的推力。用户可以从预定义的气体列表中选择，也可以自定义气体。
 
-Beyond individual simulations, the program offers a feature allowing users to visualize plots depicting output values against varying input parameters. This functionality not only supports the efficient design of rocket motors but also aids in understanding the physical model behind the simulation.
+该模拟包含三个阶段：
 
-For a comprehensive understanding of the physics behind the simulation and to learn how to use the program correctly, I highly recommend referring to the documentation.
+1. 发射杆阶段
+2. 液体排出
+3. 气体排出
 
-Here's a picture that shows how the program works:
+除了单独的模拟之外，该程序还提供了一项功能，允许用户可视化描绘输出值与不同输入参数关系的图表。此功能不仅有助于高效设计火箭发动机，还有助于理解模拟背后的物理模型。
 
-![Rocket Engine Simulation](images/example1.png)
+为了全面理解模拟背后的物理原理并学会正确使用该程序，我强烈建议查阅相关文档。
 
-## Features
+## 特性
 
-1. **Easy-to-Use Interface:**
-   Enjoy a super extra cool graphical setup that makes everything clear and easy to understand.
+1. **易用界面：**
+享受超级酷炫的图形设置，让一切清晰易懂。
 
-2. **Project Export Option:**
-   Save your projects in a `.eng` file format that allows you to import your engine to Open Rocket projects.
+2. **项目导出选项：**
+将您的项目保存为 `.eng` 文件格式，以便将您的引擎导入到 Open Rocket 项目中。
 
-3. **Total Control Over Variables:**
-   Tweak all the important engine settings just the way you want, so you get the results you're looking for.
+3. **对变量的完全掌控：**
+按照您的意愿调整所有重要的引擎设置，从而获得您期望的结果。
 
-4. **Customizable Gases and Liquids:**
-   Use your own custom gases and liquids to fit your setup or choose gas from list.
+4. **可自定义的气体和液体：**
+使用您自己的自定义气体和液体以适应您的设置，或者从列表中选择气体。
 
-5. **Optimization Made Simple:**
-   Play around with an optimization system that visually shows you the best values for different variables. Optimalization system shows you plots of important values depending on input variable in range of your choosing. 
+5. **优化变得简单：**
+尝试使用一个优化系统，它能直观地向您展示不同变量的最佳值。优化系统会根据您选择的输入变量范围，向您展示重要值的图表。
 
-6. **Save and Load Projects:**
-   Keep your work organized by easily saving and loading your projects.
+6. **保存和加载项目：**
+通过轻松保存和加载项目来保持您的工作井井有条。
 
-7. **Efficiency coefficients**
-   Implement empirically determined efficiency coefficients, set different values for each distinct phase.
+7. **效率系数**
+采用经实证确定的效率系数，为每个不同的阶段设定不同的值。
 
-These features all come together to make a simulator for a compressed gas and liquid engine. It helps you figure out and control engine values in efficient and visually informative way.
+这些功能共同构成了一个压缩气体和液体发动机的模拟器。它能帮助您以高效且直观的方式计算并控制发动机的各项参数。
 
-## Prerequisites
+## 从源码运行
 
-Before running the `simulator.py`, make sure you have the following prerequisites installed:
+以下命令均在仓库根目录执行。
 
-1. **Python**: The application requires Python. You can download the latest version of Python from [python.org](https://www.python.org/downloads/), Windows store or using terminal. 
+### Windows 版
 
-2. **Matplotlib**: This library is used for plotting and visualizing data. You can install it using the following command:
+桌面项目面向 Windows x64，需要 .NET 10 SDK。通过 NuGet 恢复项目声明的 Windows App SDK，运行框架依赖版还需要相应的 Windows App Runtime。
 
-   ```bash
-   pip install matplotlib
-   ```
+```powershell
+dotnet build native/WaterRocketSimulator -c Release -p:Platform=x64
+dotnet run --project native/WaterRocketSimulator -c Release -p:Platform=x64
+```
 
-3. **Tkinter**: Tkinter is Python's standard GUI (Graphical User Interface) package. It is included with most Python installations, so you usually don't need to install it separately. However, if you encounter issues, ensure that Tkinter is installed.
+模型和导出测试是独立控制台项目，可直接执行。
 
-## Running the Application
+```powershell
+dotnet run --project native/WaterRocketSimulator.Tests -c Release
+```
 
-### Windows PowerShell
+### Python 版
 
-1. **Download Python**:
-   - Open your web browser and go to [python.org](https://www.python.org/downloads/).
-   - Download the latest version of Python for Windows.
-   - During installation, make sure to check the box that says "Add Python to PATH."
+需要带 Tkinter 的 Python 3 和 Matplotlib。界面测试会创建 Tk 窗口，需要图形会话。
 
-   - Or install it using Windows Store
+```powershell
+python -m pip install matplotlib
+python simulator.py
+python -m unittest discover -s test_files -p "test_*.py" -v
+```
 
-2. **Install Required Packages**:
-   Open PowerShell and run the following commands to install the required packages:
+## Windows 模型 3.1 的步进与采样
 
-   ```powershell
-   pip install matplotlib
-   ```
+**一次积分只推进一个阶段。** 常规积分步长上限为 0.0002 s。每步使用起点状态求流量，并沿用原有的一阶离散近似。设当前可排出的液体体积为 `V`、体积流量为 `Q`，则这一近似下的阶段剩余时间为 `V / Q`。气相对应地使用可排出的气体质量除以质量流量。积分器在常规步长、到下一个采样点的时间、到当前阶段边界的时间中取最小值。质量更新、冲量累计与运动更新共用这个时长。
 
-3. **Run the Application**:
-   Navigate to the directory containing `simulator.py` and run the following command:
+**判断液体耗尽与压力平衡谁先发生。** 在模型的绝热假设下，初始绝对压力为 `P₀`、气体初始体积为 `V₀`、比热比为 `γ` 时，膨胀至环境压力对应的气体体积为 `V平衡 = V₀ × (P₀ / P环境)^(1/γ)`。若它小于瓶组及连接段的可用总容积，两者之差就是剩余液体体积，排放在此结束。若先排尽液体，先记录该边界，下一步才从同一时刻开始气相计算。导出数据可据此检查水质量和边界压力。
 
-   ```powershell
-   python simulator.py
-   ```
+**单瓶跳过连接段求根。** 连接段为空时，管路压降恒为零。直接代入现有流量表达式，就能省去每个排放步液相的 48 次或气相的 52 次二分迭代。多瓶仍走原有压损求解路径。回归测试用总容积相同、连接段长度和局部损失都为零的双瓶作为对照，检查两条路径得到一致的冲量、排放时间和飞行时间。
 
-### Linux Ubuntu
+在 i5-11400H、.NET 10.0.405 SDK、Release 构建下，对 `CreateBaseline()` 的纯计算调用各预热 3 次，再取 21 次的中位数。与 `fe85154` 相比，本次修改的耗时从 13.50 ms 降到 4.26 ms，调用线程的托管分配量从 5,560,864 字节降到 430,008 字节。测量关闭了分层编译，未计入窗口和导出耗时。
 
-1. **Install Python**:
-   - Open the terminal.
-   - Run the following commands to install Python:
+**积分、记录和显示有三个时间尺度。** 常规记录时刻为 `k × 0.004 s`，另保留阶段边界和终止点。插入事件点不会移动后续常规采样时刻。显示时把已有记录按时间映射到图表横向像素列，每列保留最小值和最大值，并按原时间顺序输出。设原始记录数为 `N`、列数为 `W`，选择过程扫描一次，时间复杂度为 `O(N)`，输出最多 `2W + 2` 点（含首尾）。降采样只影响绘图。CSV 和 JSON 保留记录层的完整序列，记录间隔以内且未经记录的瞬时峰值仍可能只反映在积分汇总中。
 
-     ```bash
-     sudo apt update
-     sudo apt install python3
-     ```
+用默认单瓶算例将积分步长连续减半，保持记录间隔为 0.004 s。下表给出相邻两次计算的绝对差除以较细步长结果。这个检查衡量时间离散误差。物理模型精度仍需与实测数据对照。
 
-2. **Install Required Packages**:
-   Open the terminal and run the following commands:
+| 步长变化 | 总冲量相对变化 | 排放时长相对变化 |
+| --- | ---: | ---: |
+| 0.20 ms → 0.10 ms | 0.00665% | 0.06049% |
+| 0.10 ms → 0.05 ms | 0.00332% | 0.03114% |
 
-   ```bash
-   sudo apt install python3-pip
-   pip3 install matplotlib
-   ```
+解读比冲时要注意分母。`SpecificImpulseSeconds` 目前按总冲量除以“初始装入的水和气体总质量 × 标准重力加速度”计算。压力平衡时若仍留有水或气，其质量仍计入分母，与按实际排出质量计算的比冲会有差异。
 
-3. **Run the Application**:
-   Navigate to the directory containing `simulator.py` in the terminal and run the following command:
+## Python 参数扫描与项目文件
 
-   ```bash
-   python3 simulator.py
-   ```
+单次模拟与扫描共用气体预设。旧版把氩的比气体常数 208 也填给了氙。按氙的摩尔质量 0.131293 kg/mol 换算，氙的比气体常数约为 63.33 J/(kg·K)。[NIST 氙物性数据](https://webbook.nist.gov/cgi/cbook.cgi?ID=C7440633&Units=SI) · [CODATA 摩尔气体常数](https://physics.nist.gov/cuu/pdf/wallet_2022.pdf)
 
----
+扫描沿输入框的单位生成等距网格。设区间端点为 `a`、`b`，划分数为正整数 `n`，第 `i` 个点为 `a + (b - a) × i / n`，共 `n + 1` 点，最后一点直接使用 `b`。例如，直径从 3 到 5 mm、划分数为 2，横轴就是 3、4、5 mm。每点在计算前转换单位，整次扫描成功后才更新曲线。
 
-In case of problems with instalation and opening `simulator.py` just use google or chat GPT. Instalation and opening should be relatively simple on both Windows or Linux.
-
-
-## To do:
-
-1. Find bugs
+项目文本前 28 行沿用旧版字段顺序。新版追加六项效率系数，依次为单次模拟和扫描各自的发射杆、液相、气相系数，采用 `0 < 系数 ≤ 1` 的乘数约定。载入旧项目时六项取 1。载入损坏文件会保留当前表单，保存完成后才替换目标文件。
